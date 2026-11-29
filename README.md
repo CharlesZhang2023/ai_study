@@ -42,6 +42,7 @@ data/stories/<key>.json          研究专题
 data/routes.json                 入门路线和按问题进入的入口
 data/figures/<key>.svg + .json   机制图
 data/search_tests.json           搜索回归用例
+data/site.json                   站点级设置：访问统计的站点ID和公开看板地址（留空就不加统计脚本）
 data/_audit/                     审计报告（scripts/audit.py 生成）
 guide/                           内容规范：census 普查、content 讲解、threads 主题线、hot 补录、
                                  review 来源核对、stories 专题、figures 机制图
@@ -70,6 +71,16 @@ node scripts/search_test.mjs               # 搜索回归（先构建）
 node scripts/browse.mjs --route '#/n/transformer' --w 390 --h 844 --shot a.png
 PW_DIR=<装了playwright的目录> node scripts/xbrowser.mjs
 ```
+
+## 访问统计
+
+用 [Umami](https://umami.is)（匿名、不用cookie）。设置在 `data/site.json` 的 `analytics`：`website_id` 留空时页面不加载任何统计脚本；填上之后重新构建，交互版和全部静态页都会带上，只在 `domains` 写的域名下发数据（本地预览不发）。`share_url` 填Umami的公开看板地址，页脚和“关于”页会出现“使用数据”链接。
+
+- 浏览：交互版每换一页报一次（统计脚本不认 `#/` 路由，由 `app.js` 的 `stats` 自己报）。地址是不带参数的虚拟路径，讲解、词条、专题、分支和各自的静态页用同一个地址（`n/<id>.html` 等）。
+- 事件五个：`打开讲解`（分支、层级、交互版/静态页）、`从零读到它`（节点/概念、目标）、`查看前置知识`（讲解页/路线页/词条页，点概念/展开）、`打开原文`、`搜索`（有/无结果）。搜不到时另记 `搜不到`，带搜索词（和 `scripts/search_probe.mjs` 的MISS同一个标准），用来补内容；搜得到的词不上报。
+- 渠道：分享链接后面加 `?utm_source=<渠道>`，写在 `#` 前面，例如 `https://moyunxiang.com/ai_study/?utm_source=xhs#/n/transformer`。
+- 读者可以在“关于”页点“在这个浏览器上不参与统计”。
+- 回归：`scripts/stats_test.mjs`（用法见文件开头）。
 
 ## 改内容的流程
 

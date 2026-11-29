@@ -24,6 +24,31 @@ const store = {
   set(k, v) { try { localStorage.setItem('aimap.' + k, JSON.stringify(v)); } catch {} },
 };
 let progress = store.get('progress', {}), notes = store.get('notes', {}), marks = store.get('marks', {});
+
+/* ——— 访问统计（Umami，匿名、不用cookie）。页面上没有统计脚本时（没配置、本地预览）这里什么都不做。
+   统计脚本不认 #/ 路由，所以每次换页自己报一次；报上去的地址是不带参数的虚拟路径，讲解、词条、专题、分支和各自的静态页用同一个地址。
+   事件只有五个：打开讲解、从零读到它、查看前置知识、打开原文、搜索（搜不到时另记一条“搜不到”，带搜索词，用来补内容）。 ——— */
+const stats = (() => {
+  const on = !!document.querySelector('script[data-website-id]'), base = location.origin + location.pathname.replace(/[^/]*$/, '');
+  let q = [], cur = null, next = base, hold = null; const missed = new Set();
+  const flush = () => { const u = window.umami; if (!u) return; for (const f of q.splice(0)) try { u.track(f); } catch {} };
+  const send = f => { if (!on) return; q.push(f); if (q.length > 30) q.shift(); flush(); };      // 统计脚本还没载入时先排着，最多留30条
+  if (on) window.addEventListener('load', flush);
+  const ev = (name, data) => { if (hold) { hold.push([name, data]); return; } const url = cur || next, title = document.title; send(p => ({...p, url, title, name, ...(data ? {data} : {})})); };
+  return {
+    on, ev,
+    go(path) { next = base + path; hold = []; },      // 开始换页：这之后页面自己报的事件先留着，等这一页的浏览记完再发，保证进站第一条是带来源的那次浏览
+    shown() {      // 这一页画完了
+      const evs = hold || [], fresh = next !== cur; hold = null;
+      if (fresh) { const first = cur === null, ref = first ? null : cur.slice(location.origin.length), url = next + (first ? location.search : ''), title = document.title; cur = next;      // 渠道参数（utm_source等）只跟着进站的第一页
+        send(p => ({...p, url, title, ...(first ? {} : {referrer: ref})})); }
+      for (const [name, data, once] of evs) if (fresh || !once) ev(name, data);
+    },
+    view(name, data) { if (hold) hold.push([name, data, true]); },      // 跟着“打开这一页”走的事件：同一页只是换了参数（只看主线 ⇄ 主线+旁支）不重复记
+    miss(word) { const w = String(word).trim().toLowerCase().slice(0, 60); if (w.length < 2 || missed.has(w) || missed.size >= 12) return; missed.add(w); ev('搜不到', {词: w}); },
+  };
+})();
+const isMiss = res => !res.some(x => !x.fuzzy && !x.partial && x.sc >= 40);      // 和 scripts/search_probe.mjs 的 MISS 同一个标准
 function exportAll() {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([JSON.stringify({progress, notes, marks})], {type: 'application/json'}));
@@ -155,7 +180,7 @@ function row(n, opt = {}) {
       ${n.problem ? `<div class="p"><b>问题</b> ${inline(n.problem)}${opt.full && n.idea ? `<br><b>方法</b> ${inline(n.idea)}` : ''}</div>` : ''}${opt.extra || ''}</div>
     ${stBtn(n.id)}</li>`;
 }
-const foot = () => `<footer class="foot"><span>© ${new Date().getFullYear()} Yunxiang (Kevin) Mo</span><span>讲解由AI模型撰写，标注“来源已核对”的以外未逐条核对，引用前请以原文为准 · <a href="about.html">关于内容与纠错</a></span></footer>`;
+const foot = () => `<footer class="foot"><span>© ${new Date().getFullYear()} Yunxiang (Kevin) Mo</span><span>讲解由AI模型撰写，标注“来源已核对”的以外未逐条核对，引用前请以原文为准 · <a href="about.html">关于内容与纠错</a>${window.AIMAP_STATS && window.AIMAP_STATS.share ? ` · <a href="${esc(window.AIMAP_STATS.share)}" target="_blank" rel="noopener">使用数据 ↗</a>` : ''}</span></footer>`;
 const tierBar = (cur, base) => `<span class="seg" role="group" aria-label="显示哪些节点">${[[1, '主干', '缺了后面就讲不通的'], [2, '主干+重要', '再加上这个方向的人都知道的'], [3, '全部', '再加上用到再查的']].map(([v, l, tip]) => `<a class="btn sm ${cur === v ? 'on' : ''}" href="${base}${base.includes('?') ? '&' : '?'}tier=${v}" title="${tip}" ${cur === v ? 'aria-current="true"' : ''}>${l}</a>`).join('')}</span>`;
 function doneStat(ids) { const d = ids.filter(i => status(i) === 2).length; return {d, n: ids.length, pct: ids.length ? Math.round(d / ids.length * 100) : 0}; }
 const loading = (what = '') => `<div class="page"><p class="loading" role="status">正在载入${what}…</p></div>`;
@@ -189,11 +214,20 @@ async function route() {
   document.body.classList.toggle('is-map', view === 'map' && !(q.view === 'list' || (q.view !== 'tree' && NARROW() && !q.focus && !q.at && !q.q && !q.c)));
   closeMenus();
   navKeys = {};
+  stats.go(view === 'home' ? '' : STATIC[view] && seg[1] ? `${STATIC[view]}/${enc(seg[1])}.html` : [view, ...seg.slice(1)].map(enc).join('/'));
   try { await views[view](seg[1], q, seg[2], ok); }
   catch (e) { if (ok()) { console.error(e); app.innerHTML = failed(e); } }
   if (ok() && view !== 'map' && !q.keep) window.scrollTo(0, 0);
   if (ok()) app.focus({preventScroll: true});
+  if (ok()) stats.shown();
 }
+const STATIC = {n: 'n', c: 'c', story: 's', track: 't'};      // 有静态页的四种页面，统计里和静态页算同一个地址
+app.addEventListener('click', e => {      // 统计：点了前置概念、点开原始资料
+  const pre = e.target.closest('[data-pre] a'), src = e.target.closest('.acts.src a');
+  if (pre) stats.ev('查看前置知识', {位置: pre.closest('[data-pre]').dataset.pre, 方式: pre.dataset.jump ? '展开' : '点概念'});
+  else if (src) stats.ev('打开原文', {来源: src.textContent.replace(/\s*↗\s*$/, '').slice(0, 40)});
+});
+app.addEventListener('toggle', e => { const d = e.target; if (d.open && d.matches && d.matches('details[data-pre]')) stats.ev('查看前置知识', {位置: d.dataset.pre, 方式: '展开'}); }, true);
 app.addEventListener('click', e => {
   const b = e.target.closest('[data-st]'), mk = e.target.closest('[data-mark]'), jump = e.target.closest('[data-jump]'), cp = e.target.closest('[data-copy]');
   if (mk) { e.preventDefault(); const id = mk.dataset.mark; if (marks[id]) delete marks[id]; else marks[id] = 1; store.set('marks', marks); mk.classList.toggle('on', !!marks[id]); mk.textContent = marks[id] ? '★ 已收藏' : '☆ 收藏'; mk.setAttribute('aria-pressed', !!marks[id]); return; }
@@ -391,8 +425,8 @@ async function viewFrom(a, q, b, ok) {
     <div class="toolbar">${path.length > 1 ? `<span class="seg"><a class="btn sm ${wide ? '' : 'on'}" href="${base}">只看主线</a><a class="btn sm ${wide ? 'on' : ''}" href="${base}?full=1" title="再加上主线每一站直接用到的主干工作">主线 + 旁支</a></span>` : ''}
       ${target ? `<a class="btn sm" href="#/n/${enc(key)}">直接读“${esc(title)}”</a><a class="btn sm" href="#/map?focus=${enc(key)}">在演化树上看它的前后关系</a>` : `<a class="btn sm" href="#/c/${enc(key)}">直接读“${esc(title)}”的词条</a>`}</div></div>
     ${pre.direct.length ? `<section class="sec"><div class="sec-h"><h2>第一步　先补这些概念</h2><span class="muted">${isC ? '它' : `读“${esc(title)}”`}直接需要的${pre.direct.length}个，会的可以跳过</span></div>
-      <p class="tags" style="margin-top:10px">${pre.direct.map(cc).join(' ')}</p>
-      ${pre.deep.length ? `<details class="fold in"><summary><b>这些概念本身还需要的基础（${pre.deep.length}个）</b></summary>${lv.map((l, i) => l.length ? `<div class="lvrow"><span class="lvn">${LEVEL[i]}</span><p class="tags">${l.map(cc).join(' ')}</p></div>` : '').join('')}</details>` : ''}</section>` : ''}
+      <p class="tags" style="margin-top:10px" data-pre="路线页">${pre.direct.map(cc).join(' ')}</p>
+      ${pre.deep.length ? `<details class="fold in" data-pre="路线页"><summary><b>这些概念本身还需要的基础（${pre.deep.length}个）</b></summary>${lv.map((l, i) => l.length ? `<div class="lvrow"><span class="lvn">${LEVEL[i]}</span><p class="tags">${l.map(cc).join(' ')}</p></div>` : '').join('')}</details>` : ''}</section>` : ''}
     ${merged.length ? `<section class="sec"><div class="sec-h"><h2>${pre.direct.length ? '第二步　' : ''}${isC ? `它的出处：${esc(byId[seedIds[0]].title)}，以及怎么走到那里的` : '沿主线读过来'}</h2><span class="muted">${merged.length}站</span></div><ul class="rows">${rowsHTML}</ul></section>` : ''}
     ${isC ? `<section class="sec"><div class="sec-h"><h2>${pre.direct.length || merged.length ? '然后　' : ''}读词条本身</h2></div><p class="lead s"><b>${inline(c.short || '')}</b></p><div class="toolbar"><a class="btn fill" href="#/c/${enc(key)}">读“${esc(c.name)}”的完整词条</a></div></section>` : ''}
     ${!wide && side.length ? `<section class="sec"><div class="sec-h"><h2>它还直接用到这些</h2><span class="muted">不在主线上，按需要读</span></div><ul class="rels">${side.map(s => `<li><span class="ty ${s.e.type}">${REL[s.e.type]}</span><div>${chip(s.id)}<span class="yr">${fmtDate(byId[s.id].date)} · ${TIER[byId[s.id].tier]}</span></div></li>`).join('')}</ul></section>` : ''}
@@ -401,6 +435,7 @@ async function viewFrom(a, q, b, ok) {
     <p class="trust">这条路线是按节点之间登记的关系自动排出来的，是一条可行的阅读顺序，不是唯一的，也不代表这些工作之间只有这一条传承线。</p>
     ${foot()}</div>`;
   document.title = `从零读到：${title} · AI脉络`;
+  stats.view('从零读到它', {类型: isC ? '概念' : '节点', 目标: title});
 }
 
 /* ——— 时间线 ——— */
@@ -584,7 +619,7 @@ async function viewNode(id, q, _, ok) {
     ${n.problem ? `<div class="gist"><div><h4>问题</h4><p>${inline(n.problem)}</p></div><div><h4>方法</h4><p>${inline(n.idea)}</p></div><div><h4>影响</h4><p>${inline(n.impact)}</p></div></div>` : `<div class="empty">这个节点的讲解还在整理中。</div>`}
     <nav class="jump" aria-label="本页内容">${c.background || c.method ? '<a href="#" data-jump="explain">讲解</a>' : ''}${limits ? '<a href="#" data-jump="limits">局限与后续</a>' : ''}${before.length ? '<a href="#" data-jump="before">前驱</a>' : ''}${after.length ? '<a href="#" data-jump="after">后续</a>' : ''}<a href="#" data-jump="where">树上的位置</a><a href="#/from/${enc(id)}">从零读到它 →</a></nav>
     <div class="prose">
-      ${top.length ? `<p class="prereq"><span>读之前最好先会</span>${top.map(cchip).join(' ')}${rest.length ? `<a href="#" class="u" data-jump="concepts">另外${rest.length}个</a>` : ''}</p>` : ''}
+      ${top.length ? `<p class="prereq" data-pre="讲解页"><span>读之前最好先会</span>${top.map(cchip).join(' ')}${rest.length ? `<a href="#" class="u" data-jump="concepts">另外${rest.length}个</a>` : ''}</p>` : ''}
       <span id="explain"></span>${sec('背景', c.background)}${sec('方法', c.method)}${figs}${sec('结果', c.results)}${sec('后来的发展', c.legacy)}${sec('容易误解的地方', c.pitfalls)}
       ${limits ? `<h2 id="limits">局限与后续</h2><ul class="limits">${limits}</ul>` : ''}
       ${relBlock('它建立在什么之上', 'before', before, 'from')}
@@ -594,7 +629,7 @@ async function viewNode(id, q, _, ok) {
       <p class="where">${t.g ? `${esc(t.g.name)} › ` : ''}<a class="u" href="#/track/${t.key}">${esc(t.name)}</a>${th && n.th !== 'all' ? ` › <a class="u" href="#/track/${t.key}?th=${n.th}">${esc(th.name)}</a>` : ''} · <a class="u" href="#/era/${e.id}">${esc(e.name)}</a>${(c.ideas || []).length ? `<br>所属研究思路：${c.ideas.map(cchip).join(' ')}` : ''}${inStories.length ? `<br>出现在专题：${inStories.map(s => `<a class="u" href="#/story/${s.key}">${esc(s.title)}</a>`).join('、')}` : ''}</p>
       <div class="toolbar"><button class="btn sm" id="showtree">在这里画出它和前驱、后续的关系</button><a class="btn sm" href="#/map?at=${enc(id)}&view=tree">在整张地图里定位</a><a class="btn sm" href="#/map?focus=${enc(id)}&view=tree">只看它的前后关系</a><a class="btn sm" href="#/from/${enc(id)}">从零读到它的路线</a></div>
       <div class="tscroll" id="ntree" hidden></div>
-      ${pre.length ? `<h2 id="concepts">读懂它需要的概念</h2><p class="tags">${pre.map(cchip).join(' ')}</p>` : ''}
+      ${pre.length ? `<h2 id="concepts">读懂它需要的概念</h2><p class="tags" data-pre="讲解页">${pre.map(cchip).join(' ')}</p>` : ''}
       ${(c.terms || []).length ? `<h2>本篇术语</h2><ul>${c.terms.map(x => `<li><b>${esc(x.t)}</b>　${inline(x.d)}</li>`).join('')}</ul>` : ''}
       ${sec('怎么学', c.learn)}
     </div>
@@ -612,6 +647,7 @@ async function viewNode(id, q, _, ok) {
     ${foot()}</article>`;
   document.title = `${n.title} · AI脉络`;
   store.set('last', id);
+  stats.view('打开讲解', {分支: t.short, 层级: TIER[n.tier], 形式: '交互版'});
   $('#showtree').onclick = ev => {
     ev.target.remove(); const box = $('#ntree'); box.hidden = false;
     const thIds = (th || {ids: []}).ids, near = [...before.map(x => x.from), ...after.map(x => x.to)];
@@ -669,7 +705,7 @@ async function viewConcept(key, q, _, ok) {
       <h1>${esc(c.name)}</h1><div class="full">${esc(c.en || '')}</div>
       ${(c.aka || []).length ? `<p class="muted" style="font-size:13px;margin:8px 0 0">也叫：${c.aka.map(esc).join('　')}</p>` : ''}</div>
     <div class="prose"><p class="lede"><b>${inline(c.short || '')}</b></p>
-      ${(c.needs || []).length ? `<p class="prereq"><span>先要会</span>${c.needs.map(cchip).join(' ')}</p>` : ''}
+      ${(c.needs || []).length ? `<p class="prereq" data-pre="词条页"><span>先要会</span>${c.needs.map(cchip).join(' ')}</p>` : ''}
       ${figs}${rich(c.body || '')}${c.example ? `<div class="example"><h4>例子</h4>${rich(c.example)}</div>` : ''}${c.pitfalls ? `<h2>容易误解的地方</h2>${rich(c.pitfalls)}` : ''}
       ${neededBy.length ? `<h2>学完它可以接着看</h2><p class="tags">${neededBy.map(x => cchip(x.key)).join(' ')}</p>` : ''}
       ${ns.length ? `<h2>${idea ? '属于这个思路的工作' : '用到它的工作'}<small>${ns.length}</small></h2>${origin ? `<p class="where">最早的出处：${chip(origin.id)}（${origin.y}）</p>` : ''}<p class="tags">${[...ns].sort((a, b) => idea ? (a.date < b.date ? -1 : 1) : a.tier - b.tier || (a.date < b.date ? -1 : 1)).slice(0, 40).map(n => chip(n.id)).join(' ')}</p>
@@ -732,7 +768,7 @@ function suggest(inp, o = {}) {
   if (!drop.id) drop.id = uid;
   drop.setAttribute('role', 'listbox'); drop._inp = inp;
   inp.setAttribute('role', 'combobox'); inp.setAttribute('aria-autocomplete', 'list'); inp.setAttribute('aria-controls', drop.id); inp.setAttribute('aria-expanded', 'false');
-  let sel = -1, items = [], seq = 0;
+  let sel = -1, items = [], seq = 0, missT = 0;
   const close = () => { seq++; drop.hidden = true; sel = -1; inp.setAttribute('aria-expanded', 'false'); inp.removeAttribute('aria-activedescendant'); };
   drop._close = close;
   const place = () => {      // 自己建的提示栏贴在输入框正下方；太窄时放宽到一行能读的宽度
@@ -744,7 +780,8 @@ function suggest(inp, o = {}) {
     if (!q) return close();
     const s = S || await ensureSearch().catch(() => S);
     if (my !== seq || !s || !inp.isConnected) return;
-    items = s.search(q, 14).filter(keep).slice(0, o.n || 7);
+    const found = s.search(q, 14); items = found.filter(keep).slice(0, o.n || 7);
+    clearTimeout(missT); if (stats.on && isMiss(found)) missT = setTimeout(() => { if (inp.isConnected && inp.value.trim() === q) stats.miss(q); }, 2500);
     drop.innerHTML = (items.length ? items.map((it, i) => `<div class="opt${i === sel ? ' sel' : ''}" role="option" id="${uid}o${i}" aria-selected="${i === sel}"><a class="m" href="${href(it)}" tabindex="-1"><div class="t">${esc(it.t)} <span class="k">${esc(kindLabel(it))}${it.partial ? ' · 部分匹配' : it.near ? ' · 名字最接近' : it.fuzzy ? ' · 相近的拼写' : ''}</span></div><div class="s">${it.as ? `按“${esc(it.as)}”找到 · ` : ''}${esc(it.s)}</div></a>${via && (it.k === 'n' || it.k === 'c') ? `<a class="via" href="${fromHref(it)}" tabindex="-1" title="从零读到它的路线" aria-label="从零读到${esc(it.t)}的路线">路线</a>` : ''}</div>`).join('') : '<div class="more">没有直接匹配的名字，换个叫法、英文名或缩写试试</div>')
       + (o.more === false ? '' : `<a class="more" href="#/search?q=${enc(q)}" tabindex="-1">${o.more || '查看全部结果 ↵'}</a>`);
     const was = drop.hidden; place(); drop.hidden = false; inp.setAttribute('aria-expanded', 'true');
@@ -782,7 +819,7 @@ function initSearch() {
     if (x) { x.focus(); x.select(); } else location.hash = '#/search';
   });
 }
-let fullText = null;
+let fullText = null, lastSearch = null;
 async function loadFullText(onProgress) {
   if (fullText) return fullText;
   const files = G.tracks.flatMap(t => Array.from({length: Math.ceil(order[t.key].length / core.chunk)}, (_, i) => `content/${t.key}-${i}.json`));
@@ -869,6 +906,7 @@ async function viewSearch(_, q, __, ok) {
     ${!total || total < 3 ? `<section class="sec"><div class="note"><h4>没找到想要的？</h4><p>换个叫法试试：英文原名或缩写、作者的姓、机构名。站内收了${G.nodes.length}个节点，太新或太细的工作可能还没有。${ft ? '' : `<a class="u" href="${link({full: '1'})}">在讲解正文里再找一遍</a>，或者`}<a class="u" href="${REPO}/issues/new?title=${enc('[建议收录] ' + query)}&body=${enc('想找但没找到的内容：' + query + '\n\n它是什么（论文、模型、概念…），有链接的话请贴上：\n')}" target="_blank" rel="noopener">告诉我们该收录它</a>。</p></div></section>` : ''}
     ${foot()}</div>`;
   document.title = `${query} · 搜索 · AI脉络`;
+  if (lastSearch !== query) { lastSearch = query; const none = isMiss(res) && !inText.length; stats.ev('搜索', {结果: none ? '无' : '有'}); if (none) stats.miss(query); }      // 换筛选、排序不重复记
   wire();
   const tq = $('#q'); if (tq) tq.value = query;
   const sb = $('#showtree');

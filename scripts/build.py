@@ -806,6 +806,17 @@ def main():
     track_keys = [t["key"] for t in tracks]
     eras_path = DATA / "eras.json"
     eras = json.loads(eras_path.read_text(encoding="utf-8")) if eras_path.exists() else []
+    # 站点级设置（现在只有访问统计）。站点ID是公开的（本来就写在页面里），不是密钥；留空就不加统计脚本
+    site_path = DATA / "site.json"
+    site_stats = (json.loads(site_path.read_text(encoding="utf-8")) if site_path.exists() else {}).get("analytics") or {}
+    if site_stats.get("website_id"):
+        if not re.fullmatch(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", site_stats["website_id"]):
+            err("data/site.json", "analytics.website_id 不是一个UUID")
+        for k in ("script", "share_url"):
+            if site_stats.get(k) and not site_stats[k].startswith("https://"):
+                err("data/site.json", f"analytics.{k} 必须是 https:// 开头的地址")
+        if not site_stats.get("script"):
+            err("data/site.json", "填了 analytics.website_id 就要同时填 analytics.script")
 
     nodes, order = load_skeleton(set(track_keys))
     tree, threads = load_tree(nodes, order, track_keys)
@@ -999,7 +1010,7 @@ def main():
 
     # 不运行脚本也能读的静态页面 + sitemap
     import static_pages
-    n_pages = static_pages.write_all(dict(root=ROOT, nodes=nodes, sorted_ids=sorted_ids, full=full_nodes, concepts=concepts, edges=edges, tracks=tracks, eras=eras,
+    n_pages = static_pages.write_all(dict(stats=site_stats, root=ROOT, nodes=nodes, sorted_ids=sorted_ids, full=full_nodes, concepts=concepts, edges=edges, tracks=tracks, eras=eras,
                                           tree=tree, threads=threads, stories=stories, routes=routes, figures=figures, reviews=reviews, stamp=stamp,
                                           figs_of_c=figs_of_c, n_rev=n_rev, per_track=per_track))
     # 版本戳：让浏览器和CDN在每次构建后取到新的数据与脚本
@@ -1007,6 +1018,13 @@ def main():
     html = ipath.read_text(encoding="utf-8")
     html = re.sub(r"\?v=\d+", f"?v={stamp}", html)
     html = re.sub(r'window\.AIMAP_V="\d+"', f'window.AIMAP_V="{stamp}"', html)
+    # 访问统计：交互版自己报浏览和事件，所以关掉脚本的自动记录；公开看板的地址交给页脚
+    tag = static_pages.stats_tag(site_stats, manual=True)
+    if tag and site_stats.get("share_url"):
+        tag += "<script>window.AIMAP_STATS=" + json.dumps({"share": site_stats["share_url"]}) + "</script>"
+    html, n_mark = re.subn(r"<!--stats-->.*?<!--/stats-->", lambda m: f"<!--stats-->{tag}<!--/stats-->", html, flags=re.S)
+    if tag and not n_mark:
+        print("警告：docs/index.html 里没有 <!--stats--><!--/stats--> 标记，统计脚本没有加进去")
     ipath.write_text(html, encoding="utf-8")
     # 设计说明页（docs/design.html，不依赖脚本的静态页）里的数字：<b data-stat="nodes">…</b> 每次构建按当前数据重写
     dsg = ROOT / "docs" / "design.html"

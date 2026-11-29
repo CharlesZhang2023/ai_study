@@ -14,6 +14,7 @@
 每页有自己的 title、description、canonical 和 Open Graph 信息。正文和交互版用的是同一份数据。
 """
 import html
+import json
 import re
 from collections import defaultdict
 from urllib.parse import quote
@@ -40,6 +41,18 @@ def plain(s, n=150):
     return s if len(s) <= n else s[:n - 1] + "…"
 
 
+def stats_tag(st, manual=False):
+    """统计脚本的标签。manual：交互版自己报浏览和事件（脚本不认 #/ 路由）；静态页让脚本自动记一次浏览。"""
+    if not st.get("website_id"):
+        return ""
+    dom = f' data-domains="{h(st["domains"])}"' if st.get("domains") else ""
+    return f'<script defer src="{h(st["script"])}" data-website-id="{h(st["website_id"])}"{dom}{" data-auto-track=\"false\"" if manual else ""}></script>'
+
+
+OPT_OUT = """<p><button class="btn sm" type="button" id="optout">在这个浏览器上不参与统计</button></p>
+<script>(function(){var b=document.getElementById('optout'),k='umami.disabled',g=function(){try{return !!localStorage.getItem(k)}catch(e){return false}},p=function(){b.textContent=g()?'已经不统计这个浏览器了（点一下恢复）':'在这个浏览器上不参与统计'};b.onclick=function(){try{if(g())localStorage.removeItem(k);else localStorage.setItem(k,'1')}catch(e){}p()};p()})()</script>"""
+
+
 class Site:
     def __init__(self, x):
         self.__dict__.update(x)
@@ -55,6 +68,10 @@ class Site:
         import hashlib      # 样式表用内容哈希做版本号：只有样式真的变了，静态页才会跟着变
         self.cssv = hashlib.md5((self.docs / "assets" / "style.css").read_bytes()).hexdigest()[:8]
         self.written = []
+        st = getattr(self, "stats", None) or {}      # 访问统计（data/site.json）：没填站点ID就什么都不加
+        self.stats_on = bool(st.get("website_id"))
+        self.stats_tag = stats_tag(st) + "\n" if self.stats_on else ""
+        self.stats_share = st.get("share_url") or ""
 
     # ——— 正文标记，与前端 app.js 的 inline / rich 保持一致 ———
     def inline(self, s, rel):
@@ -105,7 +122,16 @@ class Site:
         n = self.nodes[nid]
         return f'<a class="chip hue" style="--h:{self.track_by[n["track"]]["hue"]}" href="{rel}n/{quote(nid)}.html">{h(n["title"])}</a>{extra}'
 
-    def page(self, path, title, desc, body, route="", kind="article"):
+    def stats_note(self):
+        if not self.stats_on:
+            return ""
+        share = f'<p>汇总后的数据是公开的，谁都可以看：<a class="ln" href="{h(self.stats_share)}" rel="noopener">使用数据</a>。</p>\n' if self.stats_share else ""
+        return ('<h2>访问统计</h2>\n<p>本站用 <a class="ln" href="https://umami.is" rel="noopener">Umami</a> 统计访问情况，用来了解哪些内容有人读、哪些功能有人用。它记录：打开了哪个页面、从哪个网站或链接过来、'
+                '浏览器和设备类型、屏幕大小、语言、所在的国家或地区，以及五种操作的次数（打开讲解、打开“从零读到它”的路线、查看前置概念、点开原始资料、搜索）。'
+                '搜索时如果站内没有结果，会记下搜的那个词，用来补内容；搜得到的词不记录。按Umami的说明，它不使用cookie，不收集能识别个人身份的信息。上面说的学习进度、收藏和笔记不在统计范围内。</p>\n'
+                + share + OPT_OUT + "\n")
+
+    def page(self, path, title, desc, body, route="", kind="article", head=""):
         rel = "../" * path.count("/")
         url = SITE + quote(path)
         doc = f'''<!doctype html>
@@ -128,7 +154,7 @@ class Site:
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23111213'/%3E%3Cpath d='M12 40h12c12 0 12-20 26-20M24 40c12 0 14 8 26 8' fill='none' stroke='%23E8E8E8' stroke-width='4' stroke-linecap='round'/%3E%3Ccircle cx='50' cy='20' r='4.5' fill='%23E8E8E8'/%3E%3Ccircle cx='50' cy='48' r='4.5' fill='%23E8E8E8'/%3E%3Ccircle cx='12' cy='40' r='4.5' fill='%23ECEDEE'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="{rel}assets/style.css?v={self.cssv}">
 <script>try{{var t=JSON.parse(localStorage.getItem('aimap.theme')||'""');if(t)document.documentElement.dataset.theme=t}}catch(e){{}}</script>
-</head>
+{self.stats_tag}{head}</head>
 <body class="static">
 <header class="top">
   <a class="brand" href="{rel}index.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 15h5c4.5 0 4.5-8 9.5-8H21M8 15c4.5 0 5 3.5 9.5 3.5H21"/><circle cx="21" cy="7" r="1.7" fill="currentColor" stroke="none"/><circle cx="21" cy="18.5" r="1.7" fill="currentColor" stroke="none"/><circle cx="3" cy="15" r="1.7" fill="currentColor" stroke="none"/></svg><span>AI脉络</span></a>
@@ -225,7 +251,9 @@ class Site:
 <div class="pn">{f'<a href="{quote(prev["id"])}.html"><small>本分支上一个 · {fmt_date(prev["date"])}</small><b>{h(prev["title"])}</b></a>' if prev else "<span></span>"}{f'<a class="r" href="{quote(nxt["id"])}.html"><small>本分支下一个 · {fmt_date(nxt["date"])}</small><b>{h(nxt["title"])}</b></a>' if nxt else "<span></span>"}</div>
 </div></article>'''
         desc = plain(" ".join(x for x in (c.get("problem"), c.get("idea")) if x) or n["full"] or n["title"], 150)
-        self.page(f"n/{nid}.html", f"{n['title']}（{n['date'][:4]}）", desc, body, route=f"n/{quote(nid)}")
+        ev = json.dumps({"分支": t["short"], "层级": TIER[n["tier"]], "形式": "静态页"}, ensure_ascii=False)      # 和交互版记同一个事件，“打开讲解”的次数才是全的
+        head = f'<script>addEventListener("load",function(){{window.umami&&umami.track("打开讲解",{ev})}})</script>\n' if self.stats_on else ""
+        self.page(f"n/{nid}.html", f"{n['title']}（{n['date'][:4]}）", desc, body, route=f"n/{quote(nid)}", head=head)
 
     # ——— 概念、思路 ———
     def concept(self, key):
@@ -360,7 +388,7 @@ class Site:
 <p>每个节点页底部有“报告错误”，会跳转到GitHub并预填节点信息。也可以直接到 <a class="ln" href="{REPO}/issues" rel="noopener">{REPO}/issues</a> 提出。引用站内内容之前，请以原始论文和官方材料为准。</p>
 <h2>个人数据</h2>
 <p>学习进度、收藏和笔记只保存在你当前这个浏览器里，不会上传，也不会在设备之间同步。清除浏览数据或换设备会丢失，可以在交互版“我的进度”里导出和导入。</p>
-<p class="muted">源码、数据和内容规范都在 <a class="ln" href="{REPO}" rel="noopener">{REPO}</a>。站点的设计说明见 <a class="ln" href="design.html">design.html</a>。</p>
+{self.stats_note()}<p class="muted">源码、数据和内容规范都在 <a class="ln" href="{REPO}" rel="noopener">{REPO}</a>。站点的设计说明见 <a class="ln" href="design.html">design.html</a>。</p>
 </div></div>'''
         self.page("about.html", "关于内容：来源、审核状态与纠错", "站内讲解由AI模型撰写。这里说明三种审核状态的含义、目前核对到什么程度、关系和演化树该怎么理解，以及怎么报告错误。", body, route="", kind="website")
 

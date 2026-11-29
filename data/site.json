@@ -1,0 +1,9 @@
+{
+  "analytics": {
+    "provider": "umami",
+    "script": "https://cloud.umami.is/script.js",
+    "website_id": "",
+    "domains": "moyunxiang.com",
+    "share_url": ""
+  }
+}
