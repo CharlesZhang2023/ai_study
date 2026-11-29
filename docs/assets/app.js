@@ -1401,7 +1401,7 @@ function viewMap(_, q, __, ok) {
   // 缩放：zm 是选定的倍数（0 是“适应”），S 是实际画出来的倍数，zmin 是把整张图缩进一屏要用的倍数（不小于 ZMIN）。
   // 有鼠标或触摸板的设备上“适应”就是 zmin；触屏上没有捏合，“适应”仍是原始大小、只把时间轴排进一屏宽
   const FITPAGE = matchMedia('(hover:hover)').matches;
-  let zm = st.zoom > 0 ? st.zoom : 0, S = 1, zmin = 1, zq = null, zt = 0;
+  let zm = st.zoom > 0 ? st.zoom : 0, S = 1, zmin = 1, za = null, zt = 0;      // za：正在进行的缩放动画
   const btn = (attr, v, label, on, title = '') => `<button class="btn sm ${on ? 'on' : ''}" data-${attr}="${v}" aria-pressed="${!!on}" ${title ? `title="${title}"` : ''}>${label}</button>`;
   const drawBar = () => {
     const d = dir(), n = L ? Object.keys(L.pos).length : 0;
@@ -1434,6 +1434,7 @@ function viewMap(_, q, __, ok) {
   };
   const draw = keep => {
     const Hz = dir() === 'h';
+    za = null; clearTimeout(zt);      // 重新排版后，没走完的缩放动画的落点就不对了
     if (!L) drawBar();      // 工具栏占高度，先摆好再量屏幕还剩多大
     // zmax：节点少、行多的时候（比如全部展开又只看主干），时间轴的原长缩小以后占不满一屏宽，所以这里允许把它拉长，排满为止
     const lay = fit => treeLayout({dir: dir(), tier: st.tier, open: st.open, nodes: flt, fit, zmax: Infinity, y0: topic ? topic.y0 : 0});
@@ -1465,6 +1466,7 @@ function viewMap(_, q, __, ok) {
     cv.style.cssText = `width:${D.box[0]}px;height:${D.box[1]}px`;
     cv.innerHTML = D.html;
     cv.classList.remove('focus', 'grow', 'v');
+    lod();
     ndEls = {};
     cv.querySelectorAll('.nd').forEach(el => ndEls[el.dataset.id] = el);
     drawBar();
@@ -1478,46 +1480,64 @@ function viewMap(_, q, __, ok) {
     if (selected && ndEls[selected]) select(selected, true); else { selected = null; panel.hidden = true; }
     store.set('tree', st);
   };
-  // 换一个缩放倍数：只改 .tz 的 transform，重画固定的刻度和行名，不重新排版；视口里 (ax, ay) 这一点下面的内容留在原地
-  const scaleTo = (s, ax = (sc.clientWidth + D.SIDE) / 2, ay = (sc.clientHeight + D.TOP) / 2) => {
+  // 换一个缩放倍数：只改 .tz 的 transform，重画固定的刻度和行名，不重新排版。a 是落点：视口里的 (x, y) 和它下面内容的坐标 (cx, cy)，
+  // 缩放前后这一点留在原地。滚动位置每次都从落点算，不读回上一帧的（读回来的是取整过的，连续缩放会一点点漂）
+  // 缩得很小时少画两样已经看不出来的东西，它们是缩放时每一帧重画里最贵的：一半以下不画节点圆点的光晕，三成以下不画非主干节点的名字（只剩圆点）
+  const lod = () => { cv.classList.toggle('far', S < .5); cv.classList.toggle('tiny', S < .3); };
+  const scaleTo = (s, a) => {
+    S = s;
+    const c = D.chrome(S);
+    cv.style.cssText = `width:${c.W}px;height:${c.H}px`;
+    lod();
+    const tbt = cv.querySelector('.tbt');
+    tbt.style.width = c.W + 'px'; tbt.innerHTML = c.top;
+    cv.querySelector('.tbs').innerHTML = c.side;
+    cv.querySelector('.tz').style.transform = `scale(${S})`;
+    sc.scrollTo(a.cx * S + D.SIDE - a.x, a.cy * S + D.TOP - a.y);
+    const zp = bar.querySelector('.zp'); if (zp) zp.textContent = Math.round(S * 100) + '%';
+  };
+  const zoomDone = () => {
+    st.zoom = zm = za && za.fit ? 0 : FITPAGE && S <= zmin * 1.005 ? 0 : S;      // 缩到底就是“适应”，之后展开、改窗口大小时继续跟着适应
+    za = null;
+    store.set('tree', st);
+    const f = bar.contains(document.activeElement) && document.activeElement.dataset.zoom;
+    drawBar();
+    if (f) (bar.querySelector(`button[data-zoom="${f}"]:not([disabled])`) || bar.querySelector('.zp')).focus({preventScroll: true});      // 工具栏重画了，把键盘焦点放回去
+  };
+  // 缩放是一小段动画：每一帧朝目标倍数走一部分（按对数走，放大和缩小一样快），所以滚轮的一格、按钮的一级不是一下跳过去；
+  // 捏合时目标一直在变，用短一些的时间常数，跟手
+  const zstep = now => {
+    if (!za || !D || !document.body.contains(cv)) { za = null; return; }
+    const dt = za.t ? Math.min(50, now - za.t) : 16, r = za.to / S;
+    za.t = now;
+    const near = Math.abs(Math.log(r)) < .003;
+    if (za.to !== S) scaleTo(near ? za.to : S * Math.pow(r, 1 - Math.exp(-dt / za.tau)), za);
+    if (!near) return requestAnimationFrame(zstep);
+    za.on = false;
+    clearTimeout(zt); zt = setTimeout(zoomDone, 140);      // 停下来一会儿再记下选择、重画工具栏，免得夹在手势中间
+  };
+  const zoomTo = (to, x = (sc.clientWidth + D.SIDE) / 2, y = (sc.clientHeight + D.TOP) / 2, tau = 90, fit = false) => {
     if (!D) return;
-    s = Math.min(ZMAX, Math.max(zmin, s));
-    if (s !== S) {
-      const x = (sc.scrollLeft + ax - D.SIDE) / S, y = (sc.scrollTop + ay - D.TOP) / S, c = D.chrome(s);
-      S = s;
-      cv.style.cssText = `width:${c.W}px;height:${c.H}px`;
-      const tbt = cv.querySelector('.tbt');
-      tbt.style.width = c.W + 'px'; tbt.innerHTML = c.top;
-      cv.querySelector('.tbs').innerHTML = c.side;
-      cv.querySelector('.tz').style.transform = `scale(${S})`;
-      sc.scrollTo(x * S + D.SIDE - ax, y * S + D.TOP - ay);
-      const zp = bar.querySelector('.zp'); if (zp) zp.textContent = Math.round(S * 100) + '%';
-    }
-    st.zoom = zm = FITPAGE && S <= zmin * 1.005 ? 0 : S;      // 缩到底就是“适应”，之后展开、改窗口大小时继续跟着适应
+    clearTimeout(zt);
+    if (!za || za.x !== x || za.y !== y) za = {x, y, cx: (sc.scrollLeft + x - D.SIDE) / S, cy: (sc.scrollTop + y - D.TOP) / S, on: za && za.on};      // 落点换了才重新量它下面是什么
+    za.to = Math.min(ZMAX, Math.max(zmin, to)); za.tau = tau; za.fit = fit;
+    if (!za.on) { za.on = true; za.t = 0; requestAnimationFrame(zstep); }
   };
-  const zoomDone = () => { clearTimeout(zt); store.set('tree', st); drawBar(); };
-  const zoomBy = (f, x, y) => {      // 捏合和滚轮：一帧里来的多个事件合成一次
-    if (zq) { zq.f *= f; zq.x = x; zq.y = y; return; }
-    zq = {f, x, y};
-    requestAnimationFrame(() => {
-      const q = zq; zq = null;
-      if (!document.body.contains(cv)) return;
-      scaleTo(S * q.f, q.x, q.y);
-      clearTimeout(zt); zt = setTimeout(zoomDone, 160);
-    });
-  };
-  const ptr = e => { const r = sc.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top; return Number.isFinite(x + y) ? [x, y] : []; };
-  // 触摸板双指捏合在 Chrome、Edge、Firefox 里是带 ctrlKey 的 wheel 事件；按住 Ctrl / ⌘ 滚动也走这里。不带修饰键的滚动照常是滚动
+  const zoomBy = (f, x, y, tau) => zoomTo((za ? za.to : S) * f, x, y, tau);
+  const ptr = e => { const r = sc.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top; return Number.isFinite(x + y) ? [x, y] : [undefined, undefined]; };
+  // 触摸板双指捏合在 Chrome、Edge、Firefox 里是带 ctrlKey 的 wheel 事件，每次的量很小；按住 Ctrl / ⌘ 滚动（鼠标滚轮一格一格，或触摸板带惯性的双指滑动）
+  // 量大得多，所以灵敏度低一档。不带修饰键的滚动照常是滚动
   sc.addEventListener('wheel', e => {
     if (!e.ctrlKey && !e.metaKey) return;
     e.preventDefault();
-    const dy = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? sc.clientHeight : 1);
-    zoomBy(Math.exp(-Math.max(-30, Math.min(30, dy)) * .01), ...ptr(e));
+    const dy = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? sc.clientHeight : 1);
+    const pinch = !e.metaKey && e.deltaMode === 0 && Math.abs(dy) < 50;
+    zoomBy(Math.exp(-(pinch ? Math.max(-30, Math.min(30, dy)) * .01 : Math.max(-150, Math.min(150, dy)) * .002)), ...ptr(e), pinch ? 40 : 90);
   }, {passive: false});
   // Safari 的捏合是它自己的 gesture 事件，scale 是相对手势开始时的倍数
   let gs = 1;
   sc.addEventListener('gesturestart', e => { e.preventDefault(); gs = 1; });
-  sc.addEventListener('gesturechange', e => { e.preventDefault(); if (e.scale > 0) { zoomBy(e.scale / gs, ...ptr(e)); gs = e.scale; } });
+  sc.addEventListener('gesturechange', e => { e.preventDefault(); if (e.scale > 0) { zoomBy(e.scale / gs, ...ptr(e), 40); gs = e.scale; } });
   sc.addEventListener('gestureend', e => e.preventDefault());
   const reveal = (t, c) => {
     const x = (D.X(t, c) - D.SIDE) * S, y = (D.Y(t, c) - D.TOP) * S;
@@ -1582,9 +1602,7 @@ function viewMap(_, q, __, ok) {
       if ('back' in d) { const o = origin; select(null); if (o) sc.scrollTo({left: o.x * S, top: o.y * S}); return; }
       if (d.hint != null) { if (+d.hint) showHint(true); else { store.set('mapHint', 1); hint.hidden = true; } if (FITPAGE && !zm) draw(snap()); return; }      // 提示条占高度，“适应”要重算
       if (d.zoom != null) {
-        if (d.zoom === '0') { scaleTo(FITPAGE ? zmin : 1); st.zoom = zm = 0; } else scaleTo(d.zoom === 'in' ? S * 1.25 : d.zoom === 'out' ? S / 1.25 : 1);
-        zoomDone();
-        (bar.querySelector(`button[data-zoom="${d.zoom}"]:not([disabled])`) || bar.querySelector('.zp')).focus({preventScroll: true});      // 工具栏重画了，把键盘焦点放回去
+        if (d.zoom === '0') zoomTo(FITPAGE ? zmin : 1, undefined, undefined, 90, true); else zoomTo(d.zoom === '1' ? 1 : (za ? za.to : S) * (d.zoom === 'in' ? 1.25 : .8));
         return;
       }
       if (d.open) { lane = d.open; st.open = st.open.includes(lane) ? st.open.filter(k => k !== lane) : [...st.open, lane]; }
