@@ -754,7 +754,7 @@ function setTree(box, ids, mark = [], only = null) {
   box.innerHTML = `<div class="tcanvas plane" style="width:${D.W}px;height:${D.H}px">${D.html}</div><p class="tnote">${edges ? LEGEND + ' · ' : ''}时间轴不等比例：节点多的年份画得更宽</p>`;
   let el = null;
   for (const id of mark) { const x = box.querySelector(`.nd[data-id="${CSS.escape(id)}"]`); if (x) { x.classList.add('sel'); el = el || x; } }
-  if (el) box.scrollTo(Math.max(0, el.offsetLeft - box.clientWidth / 2), Math.max(0, el.offsetTop - 120));
+  if (el) { const r = el.getBoundingClientRect(), b = box.getBoundingClientRect(); box.scrollTo(Math.max(0, box.scrollLeft + r.left - b.left - box.clientWidth / 2), Math.max(0, box.scrollTop + r.top - b.top - 120)); }
 }
 const LEGEND = '<span class="legend"><span><i class="solves"></i>改进</span><span><i></i>延续</span><span><i class="uses"></i>使用</span><span><i class="rivals"></i>竞争</span></span>';
 /* ——— 输入时的提示栏：顶栏、首页、开始学习、搜索页共用 ———
@@ -1333,11 +1333,17 @@ function treeDraw(L, o = {}) {
     }
     return {top, side, W: Math.ceil(SIDE + (W - SIDE) * z), H: Math.ceil(TOP + (H - TOP) * z)};
   };
-  const nodes = Object.values(L.pos).map(p => {
+  // 节点按行分组，每行一个框（.tln，content-visibility:auto）：屏幕外的行浏览器整行跳过，不排版、不绘制、不做命中测试。
+  // 全部展开时图有几十屏高，缩放的每一帧只需要处理屏幕附近那几行。框四周放宽 M（不超出整张图，免得把滚动区域撑大），选中节点的光晕不会被框裁掉
+  const M = 28, rows = new Map();
+  for (const p of Object.values(L.pos)) {
     const n = p.it.n, h = n.tier === 1 ? 24 : 20;
     const left = Hz ? X(p.t, 0) - 9 : SIDE + p.l.c + p.l.pad + p.it.sub * L.U, tp = (Hz ? TOP + p.c : Y(p.t, 0)) - h / 2, w = Hz ? p.it.len : L.U - 6;
-    return `<a class="nd t${n.tier} hue${status(n.id) === 2 ? ' done' : ''}" ${hs(n.track, `left:${left.toFixed(1)}px;top:${tp.toFixed(1)}px;width:${w}px`)} href="#/n/${encodeURIComponent(n.id)}" data-id="${esc(n.id)}" title="${esc(n.title)} · ${n.date}" aria-label="${esc(n.title)}，${n.date}，${TIER[n.tier]}"><span>${esc(n.title)}</span></a>`;
-  }).join('');
+    const bx = Hz ? SIDE - M : SIDE + p.l.c - M, by = Hz ? TOP + p.l.c - M : TOP - M;
+    if (!rows.has(p.l)) rows.set(p.l, {bx, by, a: []});
+    rows.get(p.l).a.push(`<a class="nd t${n.tier} hue${status(n.id) === 2 ? ' done' : ''}" ${hs(n.track, `left:${(left - bx).toFixed(1)}px;top:${(tp - by).toFixed(1)}px;width:${w}px`)} href="#/n/${encodeURIComponent(n.id)}" data-id="${esc(n.id)}" title="${esc(n.title)} · ${n.date}" aria-label="${esc(n.title)}，${n.date}，${TIER[n.tier]}"><span>${esc(n.title)}</span></a>`);
+  }
+  const nodes = [...rows].map(([l, r]) => `<div class="tln" style="left:${r.bx}px;top:${r.by}px;width:${Math.min((Hz ? L.T : l.size) + 2 * M, W - r.bx)}px;height:${Math.min((Hz ? l.size : L.T) + 2 * M, H - r.by)}px">${r.a.join('')}</div>`).join('');
   // 树本身（线和节点）放在 .tz 里整体缩放，以刻度和行名的交点为原点，这样 (SIDE, TOP) 以外的固定部分不用动
   const z = o.s || 1, c = chrome(z);
   const html = `<div class="tbt${Hz ? '' : ' v'}" style="width:${c.W}px;height:${TOP}px">${c.top}</div><div class="tbs${Hz ? '' : ' v'}">${c.side}</div>
@@ -1505,7 +1511,7 @@ function viewMap(_, q, __, ok) {
     if (f) (bar.querySelector(`button[data-zoom="${f}"]:not([disabled])`) || bar.querySelector('.zp')).focus({preventScroll: true});      // 工具栏重画了，把键盘焦点放回去
   };
   // 缩放是一小段动画：每一帧朝目标倍数走一部分（按对数走，放大和缩小一样快），所以滚轮的一格、按钮的一级不是一下跳过去；
-  // 捏合时目标一直在变，用短一些的时间常数，跟手
+  // 捏合是手指直接拖着画面，要跟手：时间常数只有一帧左右（16毫秒），只抹掉事件之间的抖动
   const zstep = now => {
     if (!za || !D || !document.body.contains(cv)) { za = null; return; }
     const dt = za.t ? Math.min(50, now - za.t) : 16, r = za.to / S;
@@ -1532,12 +1538,12 @@ function viewMap(_, q, __, ok) {
     e.preventDefault();
     const dy = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? sc.clientHeight : 1);
     const pinch = !e.metaKey && e.deltaMode === 0 && Math.abs(dy) < 50;
-    zoomBy(Math.exp(-(pinch ? Math.max(-30, Math.min(30, dy)) * .01 : Math.max(-150, Math.min(150, dy)) * .002)), ...ptr(e), pinch ? 40 : 90);
+    zoomBy(Math.exp(-(pinch ? Math.max(-30, Math.min(30, dy)) * .01 : Math.max(-150, Math.min(150, dy)) * .002)), ...ptr(e), pinch ? 16 : 90);
   }, {passive: false});
   // Safari 的捏合是它自己的 gesture 事件，scale 是相对手势开始时的倍数
   let gs = 1;
   sc.addEventListener('gesturestart', e => { e.preventDefault(); gs = 1; });
-  sc.addEventListener('gesturechange', e => { e.preventDefault(); if (e.scale > 0) { zoomBy(e.scale / gs, ...ptr(e), 40); gs = e.scale; } });
+  sc.addEventListener('gesturechange', e => { e.preventDefault(); if (e.scale > 0) { zoomBy(e.scale / gs, ...ptr(e), 16); gs = e.scale; } });
   sc.addEventListener('gestureend', e => e.preventDefault());
   const reveal = (t, c) => {
     const x = (D.X(t, c) - D.SIDE) * S, y = (D.Y(t, c) - D.TOP) * S;
