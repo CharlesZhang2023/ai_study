@@ -18,6 +18,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23111213'/%3E%3Cpath d='M12 40h12c12 0 12-20 26-20M24 40c12 0 14 8 26 8' fill='none' stroke='%23E8E8E8' stroke-width='4' stroke-linecap='round'/%3E%3Ccircle cx='50' cy='20' r='4.5' fill='%23E8E8E8'/%3E%3Ccircle cx='50' cy='48' r='4.5' fill='%23E8E8E8'/%3E%3Ccircle cx='12' cy='40' r='4.5' fill='%23ECEDEE'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="assets/style.css?v=28d085c6">
 <script>try{var t=JSON.parse(localStorage.getItem('aimap.theme')||'""');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<script defer src="https://cloud.umami.is/script.js" data-website-id="5cc57565-516f-4977-9fb1-33a743ae5148" data-domains="moyunxiang.com"></script>
 </head>
 <body class="static">
 <header class="top">
@@ -50,6 +51,10 @@
 <p>每个节点页底部有“报告错误”，会跳转到GitHub并预填节点信息。也可以直接到 <a class="ln" href="https://github.com/moyunxiang/ai_study/issues" rel="noopener">https://github.com/moyunxiang/ai_study/issues</a> 提出。引用站内内容之前，请以原始论文和官方材料为准。</p>
 <h2>个人数据</h2>
 <p>学习进度、收藏和笔记只保存在你当前这个浏览器里，不会上传，也不会在设备之间同步。清除浏览数据或换设备会丢失，可以在交互版“我的进度”里导出和导入。</p>
+<h2>访问统计</h2>
+<p>本站用 <a class="ln" href="https://umami.is" rel="noopener">Umami</a> 统计访问情况，用来了解哪些内容有人读、哪些功能有人用。它记录：打开了哪个页面、从哪个网站或链接过来、浏览器和设备类型、屏幕大小、语言、所在的国家或地区，以及五种操作的次数（打开讲解、打开“从零读到它”的路线、查看前置概念、点开原始资料、搜索）。搜索时如果站内没有结果，会记下搜的那个词，用来补内容；搜得到的词不记录。按Umami的说明，它不使用cookie，不收集能识别个人身份的信息。上面说的学习进度、收藏和笔记不在统计范围内。</p>
+<p><button class="btn sm" type="button" id="optout">在这个浏览器上不参与统计</button></p>
+<script>(function(){var b=document.getElementById('optout'),k='umami.disabled',g=function(){try{return !!localStorage.getItem(k)}catch(e){return false}},p=function(){b.textContent=g()?'已经不统计这个浏览器了（点一下恢复）':'在这个浏览器上不参与统计'};b.onclick=function(){try{if(g())localStorage.removeItem(k);else localStorage.setItem(k,'1')}catch(e){}p()};p()})()</script>
 <p class="muted">源码、数据和内容规范都在 <a class="ln" href="https://github.com/moyunxiang/ai_study" rel="noopener">https://github.com/moyunxiang/ai_study</a>。站点的设计说明见 <a class="ln" href="design.html">design.html</a>。</p>
 </div></div>
 <footer class="foot"><span>© Yunxiang (Kevin) Mo · <a href="about.html">关于内容与纠错</a></span><span>讲解由AI模型撰写，除标注“来源已核对”的以外未逐条核对，引用前请以原文为准。</span></footer>

@@ -2,7 +2,7 @@
   "analytics": {
     "provider": "umami",
     "script": "https://cloud.umami.is/script.js",
-    "website_id": "",
+    "website_id": "5cc57565-516f-4977-9fb1-33a743ae5148",
     "domains": "moyunxiang.com",
     "share_url": ""
   }
