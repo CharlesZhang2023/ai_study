@@ -1074,7 +1074,7 @@ function lineage(id, depth) {
   return {set, tree};
 }
 
-/* o: {dir, zoom(0=适应), fit, tier, open[], tracks[]（只画这些分支）, nodes:Set（只画这些节点，来龙去脉模式）, y0, bands（代替时代的分段）, mini} */
+/* o: {dir, zoom(0=适应), fit, zmax（时间轴最多拉到原长的几倍，默认1，即只压不拉）, tier, open[], tracks[]（只画这些分支）, nodes:Set（只画这些节点，来龙去脉模式）, y0, bands（代替时代的分段）, mini} */
 function treeLayout(o) {
   const Hz = o.dir !== 'v', flt = o.nodes || null, open = new Set(o.open || []), mini = !!o.mini;
   const maxY = G.eras[G.eras.length - 1].to, y0 = Math.max(TREE0 - 1, o.y0 || 0);
@@ -1113,7 +1113,7 @@ function treeLayout(o) {
   const base = y => Hz ? (sum[y] ? Math.min(200, 6 + 30 * Math.pow(sum[y], .7)) : 4) : (cnt[y] ? 8 + 23 * Math.min(cnt[y], 14) : 6);
   let total = 0;
   for (let y = y0; y <= maxY; y++) total += base(y);
-  const z = o.zoom || (Hz ? Math.max(mini ? 0 : .2, Math.min(1, (o.fit || 1200) / total)) : 1);
+  const z = o.zoom || (Hz ? Math.max(mini ? 0 : .2, Math.min(o.zmax || 1, (o.fit || 1200) / total)) : 1);
   const off = {}, ext = {};
   let T = mini ? 16 : 44;
   for (let y = y0; y <= maxY; y++) { off[y] = T; ext[y] = base(y) * z; T += ext[y]; }
@@ -1308,7 +1308,8 @@ function treeDraw(L, o = {}) {
       for (const pass of [l => l.type === 'track' || l.type === 'head', l => l.type === 'group', l => l.type === 'thread']) for (const l of L.lanes) {
         if (!pass(l)) continue;
         l.h = l.type === 'group' ? l.size : 2 * l.rail;
-        const m = (l.c + l.h / 2) * z, r = l.type === 'group' ? 6.5 : 8.5;
+        l.y = Math.max(0, Math.min(L.C * z - l.h, (l.c + l.h / 2) * z - l.h / 2));      // 行名的框不缩，夹在图的范围里，免得把滚动区域撑大
+        const m = l.y + l.h / 2, r = l.type === 'group' ? 6.5 : 8.5;
         if (z < 1 && taken.some(v => Math.abs(v[0] - m) < v[1] + r)) continue;
         taken.push([m, r]); show.add(l);
       }
@@ -1316,7 +1317,7 @@ function treeDraw(L, o = {}) {
         + L.spans.map(sp => `<a class="tsp" ${sp.e.id ? `href="#/era/${sp.e.id}"` : ''} style="left:${(SIDE + sp.a * z).toFixed(1)}px;width:${Math.max(0, (sp.b - sp.a) * z - 1).toFixed(1)}px" title="${esc(sp.e.name)} ${sp.e.from}–${sp.e.to}">${esc(sp.e.name)}</a>`).join('')
         + ticks.map(k => `<a class="tyr" href="#/year/${k.y}" style="left:${(SIDE + k.t * z).toFixed(1)}px">${k.label}</a>`).join('');
       side = `<div class="tbs-bg" style="width:${SIDE}px;height:${px(L.C)}px"></div>`
-        + L.lanes.filter(l => show.has(l)).map(l => `<div class="tlw ${l.type}" style="top:${Math.max(0, Math.min(L.C * z - l.h, (l.c + l.h / 2) * z - l.h / 2)).toFixed(1)}px;width:${SIDE}px;height:${l.h}px">${lab(l)}</div>`).join('');      // 行名的框不缩，夹在图的范围里，免得把滚动区域撑大
+        + L.lanes.filter(l => show.has(l)).map(l => `<div class="tlw ${l.type}" style="top:${l.y.toFixed(1)}px;width:${SIDE}px;height:${l.h}px">${lab(l)}</div>`).join('');
     } else {
       const row = {group: 2, track: 26, head: 26, thread: 50};
       top = `<div class="tcorner" style="width:${SIDE}px;height:${TOP}px"><span title="时间轴不等比例">↑ 时间<br>不等比例</span></div>`
@@ -1434,19 +1435,26 @@ function viewMap(_, q, __, ok) {
   const draw = keep => {
     const Hz = dir() === 'h';
     if (!L) drawBar();      // 工具栏占高度，先摆好再量屏幕还剩多大
-    const lay = fit => treeLayout({dir: dir(), tier: st.tier, open: st.open, nodes: flt, fit, y0: topic ? topic.y0 : 0});
+    // zmax：节点少、行多的时候（比如全部展开又只看主干），时间轴的原长缩小以后占不满一屏宽，所以这里允许把它拉长，排满为止
+    const lay = fit => treeLayout({dir: dir(), tier: st.tier, open: st.open, nodes: flt, fit, zmax: Infinity, y0: topic ? topic.y0 : 0});
     const [SIDE, TOP] = treeEdge(Hz), vw = sc.clientWidth - SIDE - 4, vh = sc.clientHeight - TOP - 4;
-    const layW = w => { let l = lay(w - 62 - 96); if (Hz && l.T > w && l.z > .2) l = lay(w - 62 - 96 - (l.T - w)); return l; };      // 把时间轴排进 w 这么宽
+    const layW = w => { let l = lay(w - 62 - 96); if (Hz && (l.T < w - 2 || (l.T > w && l.z > .2))) l = lay(w - 62 - 96 - (l.T - w)); return l; };      // 把时间轴排成 w 这么宽：第一遍给末尾的标签留了余量，第二遍按实际长度补齐
     const page = l => Math.min(1, (Hz ? vw : vh) / l.T, Math.max(ZMIN, (Hz ? vh : vw) / l.C));      // 把这个布局整个缩进一屏要用的倍数
     L = layW(vw);
     if (Hz && FITPAGE && vh < L.C) {
       // 一屏的高度放不下：时间轴排得宽一些，标签少叠几层，图就矮一些，再整体缩小。用二分找宽和高同时贴边的那个宽度。
       // 布局只看屏幕大小和展开了什么，不看缩放倍数，所以缩放时不用重排，图也不会跳
       let lo = vw, hi = vw / page(L);
-      for (let i = 0; i < 4 && hi / lo > 1.06; i++) {
-        const w = Math.sqrt(lo * hi), l = layW(w);
-        if (page(l) >= page(L)) L = l;
-        if (vw / l.T > vh / l.C) lo = w; else hi = w;
+      const widest = layW(hi);
+      if (vw / widest.T >= vh / widest.C) L = widest;      // 排到最宽，高度还是放不下（或刚好）：就用最宽的
+      else {
+        for (let i = 0; i < 4 && hi / lo > 1.06; i++) {
+          const w = Math.sqrt(lo * hi), l = layW(w);
+          if (page(l) >= page(L)) L = l;
+          if (vw / l.T > vh / l.C) lo = w; else hi = w;
+        }
+        const l = layW(vw / page(L));      // 收尾：按找到的倍数反推一次宽度，让宽度正好用满（排出来会差零点几像素，所以留1%的余地）
+        if (page(l) >= page(L) * .99) L = l;
       }
     }
     zmin = page(L);
