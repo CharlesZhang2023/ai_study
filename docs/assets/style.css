@@ -387,7 +387,8 @@ section.sec{margin-top:52px}
 .tlw.thread{padding-left:27px}
 .tlw.v{left:auto;height:24px;padding:0 6px;justify-content:flex-start}
 .tlw.v.group{height:22px;border-left:1px solid var(--accent)}
-.tlw.v.tight small{display:none}
+.tbt.tight .tlw small{display:none}
+.tbt [hidden],.tbs [hidden]{display:none}
 .tl{display:inline-flex;align-items:center;gap:6px;min-width:0;font-size:13px}
 .tl.g{font:500 10.5px var(--mono);letter-spacing:.12em;color:var(--muted)}
 .tl.k b{font:600 13.5px var(--display);color:var(--c);overflow:hidden;text-overflow:ellipsis}

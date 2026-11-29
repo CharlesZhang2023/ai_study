@@ -1202,15 +1202,17 @@ function treeLayout(o) {
   const src = o.bands || G.eras, stripes = !o.bands;
   const spans = src.map(e => ({e, a: e.from <= Math.max(y0, TREE0) ? off[y0] : tY(e.from), b: e.to >= maxY ? off[maxY] + ext[maxY] : tY(e.to + 1)})).filter(s => s.b > s.a);
   if (!stripes) spans.forEach((s, i) => { s.b = spans[i + 1] ? Math.max(s.a + 1, spans[i + 1].a) : off[maxY] + ext[maxY]; });
+  const years = [];
+  for (let y = y0; y <= maxY; y++) years.push({y, t: off[y], label: y < TREE0 ? '更早' : y});
   const ticksAt = s => {      // s：整体缩放的倍数。刻度的字号不跟着缩放，缩小以后要隔得更开
     const ticks = [];
     let lastT = -99;
-    for (let y = y0; y <= maxY; y++) {
-      if ((off[y] - lastT) * s >= (Hz ? 40 : 28) && (ext[y] * s >= (Hz ? 30 : 20) || y % 5 === 0 || y === y0)) { ticks.push({y, t: off[y], label: y < TREE0 ? '更早' : y}); lastT = off[y]; }
+    for (const k of years) {
+      if ((k.t - lastT) * s >= (Hz ? 40 : 28) && (ext[k.y] * s >= (Hz ? 30 : 20) || k.y % 5 === 0 || k.y === y0)) { ticks.push(k); lastT = k.t; }
     }
     return ticks;
   };
-  return {Hz, mini, T, C, U, z, fw, lanes, laneOf, thLane, pos, rails, forks, roots, bands, blocks, spans, stripes, ticks: ticksAt(1), ticksAt, tD, tOf, tY, inv, flt, embed: !!o.tracks};
+  return {Hz, mini, T, C, U, z, fw, lanes, laneOf, thLane, pos, rails, forks, roots, bands, blocks, spans, stripes, years, ticks: ticksAt(1), ticksAt, tD, tOf, tY, inv, flt, embed: !!o.tracks};
 }
 
 /* 把布局画成一段HTML。o: {joins, edges:Set（来龙去脉模式下常显的边）, hl（高亮的主题线key）, side, s（整体缩放的倍数，默认1）} */
@@ -1299,10 +1301,12 @@ function treeDraw(L, o = {}) {
     if (L.embed) return `<span class="tl k hue" ${hv(l.k)}><b>${esc(t.short)}</b><small>主干</small></span>`;
     return `<button class="tl k hue${isOpen ? ' open' : ''}" ${hv(l.k)} data-open="${l.k}" aria-expanded="${isOpen}" title="${esc(t.name)}：${esc(t.question)}${isOpen ? '' : '\n点一下展开成主题线'}"><i>${isOpen ? '−' : '+'}</i><b>${esc(t.short)}</b><small>${order[l.k].length}</small></button>${isOpen ? `<a class="tgo" href="#/track/${l.k}">详情</a>` : ''}`;
   };
-  // 固定在上边和左边的刻度和行名。位置跟着缩放倍数 z 走，字号不变；缩小后挤在一起的行名只留优先的（分支 > 大方向 > 主题线）
-  const chrome = z => {
-    const ticks = z === 1 ? L.ticks : L.ticksAt(z), px = v => (v * z).toFixed(1);
-    let top = '', side = '';
+  // 固定在上边和左边的刻度和行名。位置跟着缩放倍数 z 走，字号不变；缩小后挤在一起的行名只留优先的（分支 > 大方向 > 主题线）。
+  // 每一年的刻度、每一行的行名都只生成一次，缩放时原地改位置、藏起不该显示的（chromeAt 算位置，place 套上去），
+  // 不每帧重建这几百个元素：重建产生的垃圾会在缩放停下的那一刻触发一次垃圾回收，正好卡住接下来的拖动
+  const chromeAt = z => {
+    const on = new Set(z === 1 ? L.ticks : L.ticksAt(z)), px = v => (v * z).toFixed(1);
+    let spans, ticks, labs, bg;
     if (Hz) {
       const show = new Set(), taken = [];
       for (const pass of [l => l.type === 'track' || l.type === 'head', l => l.type === 'group', l => l.type === 'thread']) for (const l of L.lanes) {
@@ -1313,25 +1317,42 @@ function treeDraw(L, o = {}) {
         if (z < 1 && taken.some(v => Math.abs(v[0] - m) < v[1] + r)) continue;
         taken.push([m, r]); show.add(l);
       }
-      top = `<div class="tcorner" style="width:${SIDE}px;height:${TOP}px"><span title="时间轴不等比例：节点多的年份画得更宽，早期的年份被压短">${L.stripes ? '时代 / 年份' : '阶段 / 年份'} →<br>不等比例</span></div>`
-        + L.spans.map(sp => `<a class="tsp" ${sp.e.id ? `href="#/era/${sp.e.id}"` : ''} style="left:${(SIDE + sp.a * z).toFixed(1)}px;width:${Math.max(0, (sp.b - sp.a) * z - 1).toFixed(1)}px" title="${esc(sp.e.name)} ${sp.e.from}–${sp.e.to}">${esc(sp.e.name)}</a>`).join('')
-        + ticks.map(k => `<a class="tyr" href="#/year/${k.y}" style="left:${(SIDE + k.t * z).toFixed(1)}px">${k.label}</a>`).join('');
-      side = `<div class="tbs-bg" style="width:${SIDE}px;height:${px(L.C)}px"></div>`
-        + L.lanes.filter(l => show.has(l)).map(l => `<div class="tlw ${l.type}" style="top:${l.y.toFixed(1)}px;width:${SIDE}px;height:${l.h}px">${lab(l)}</div>`).join('');
+      spans = L.spans.map(sp => [true, `left:${(SIDE + sp.a * z).toFixed(1)}px;width:${Math.max(0, (sp.b - sp.a) * z - 1).toFixed(1)}px`]);
+      ticks = L.years.map(k => [on.has(k), `left:${(SIDE + k.t * z).toFixed(1)}px`]);
+      labs = L.lanes.map(l => [show.has(l), `top:${l.y.toFixed(1)}px;width:${SIDE}px;height:${l.h}px`]);
+      bg = `width:${SIDE}px;height:${px(L.C)}px`;
     } else {
       const row = {group: 2, track: 26, head: 26, thread: 50};
-      top = `<div class="tcorner" style="width:${SIDE}px;height:${TOP}px"><span title="时间轴不等比例">↑ 时间<br>不等比例</span></div>`
-        + L.lanes.map(l => {
-          const b = L.blocks.find(x => x.k === l.k && l.type === 'head');
-          const w = Math.max(0, l.type === 'group' ? l.c1 - l.c - 18 : b ? b.c1 - b.c0 : l.size) * z;
-          if (z < 1 && w < 30 && l.type !== 'group') return '';
-          return `<div class="tlw v ${l.type}${z < 1 ? ' tight' : ''}" style="left:${(SIDE + (l.type === 'group' ? l.c + 18 : l.c) * z).toFixed(1)}px;top:${row[l.type]}px;width:${w.toFixed(1)}px">${lab(l)}</div>`;
-        }).join('');
-      side = `<div class="tbs-bg" style="width:${SIDE}px;height:${px(L.T)}px"></div>`
-        + L.spans.map(sp => `<a class="tsp v" ${sp.e.id ? `href="#/era/${sp.e.id}"` : ''} style="top:${px(L.T - sp.b)}px;height:${Math.max(0, (sp.b - sp.a) * z - 1).toFixed(1)}px" title="${esc(sp.e.name)} ${sp.e.from}–${sp.e.to}"><span>${esc(sp.e.name)}</span></a>`).join('')
-        + ticks.map(k => `<a class="tyr v" href="#/year/${k.y}" style="top:${px(L.T - k.t)}px">${k.label}</a>`).join('');
+      labs = L.lanes.map(l => {
+        const b = L.blocks.find(x => x.k === l.k && l.type === 'head');
+        const w = Math.max(0, l.type === 'group' ? l.c1 - l.c - 18 : b ? b.c1 - b.c0 : l.size) * z;
+        return [z >= 1 || w >= 30 || l.type === 'group', `left:${(SIDE + (l.type === 'group' ? l.c + 18 : l.c) * z).toFixed(1)}px;top:${row[l.type]}px;width:${w.toFixed(1)}px`];
+      });
+      spans = L.spans.map(sp => [true, `top:${px(L.T - sp.b)}px;height:${Math.max(0, (sp.b - sp.a) * z - 1).toFixed(1)}px`]);
+      ticks = L.years.map(k => [on.has(k), `top:${px(L.T - k.t)}px`]);
+      bg = `width:${SIDE}px;height:${px(L.T)}px`;
     }
-    return {top, side, W: Math.ceil(SIDE + (W - SIDE) * z), H: Math.ceil(TOP + (H - TOP) * z)};
+    return {spans, ticks, labs, bg, tight: !Hz && z < 1, W: Math.ceil(SIDE + (W - SIDE) * z), H: Math.ceil(TOP + (H - TOP) * z)};
+  };
+  const at = ([show, st]) => `${show ? '' : 'hidden '}style="${st}"`;
+  const chrome = z => {
+    const c = chromeAt(z), v = Hz ? '' : ' v';
+    const spans = L.spans.map((sp, i) => `<a class="tsp${v}" ${sp.e.id ? `href="#/era/${sp.e.id}"` : ''} ${at(c.spans[i])} title="${esc(sp.e.name)} ${sp.e.from}–${sp.e.to}">${Hz ? esc(sp.e.name) : `<span>${esc(sp.e.name)}</span>`}</a>`).join('')
+      + L.years.map((k, i) => `<a class="tyr${v}" href="#/year/${k.y}" ${at(c.ticks[i])}>${k.label}</a>`).join('');
+    const labs = L.lanes.map((l, i) => `<div class="tlw${v} ${l.type}" ${at(c.labs[i])}>${lab(l)}</div>`).join('');
+    const corner = `<div class="tcorner" style="width:${SIDE}px;height:${TOP}px"><span title="时间轴不等比例${Hz ? '：节点多的年份画得更宽，早期的年份被压短' : ''}">${Hz ? `${L.stripes ? '时代 / 年份' : '阶段 / 年份'} →` : '↑ 时间'}<br>不等比例</span></div>`;
+    const bg = `<div class="tbs-bg" style="${c.bg}"></div>`;
+    return {top: corner + (Hz ? spans : labs), side: bg + (Hz ? labs : spans), W: c.W, H: c.H, tight: c.tight};
+  };
+  let els = null;
+  const place = (root, z) => {      // 把 z 这个倍数下的位置套到已经画好的元素上；返回缩放后整块画面的宽和高
+    const c = chromeAt(z);
+    if (!els || els.root !== root || !root.contains(els.tbt)) els = {root, tbt: root.querySelector('.tbt'), bg: root.querySelector('.tbs-bg'), spans: root.querySelectorAll('.tsp'), ticks: root.querySelectorAll('.tyr'), labs: root.querySelectorAll('.tlw')};
+    const set = (list, a) => { for (let i = 0; i < a.length; i++) { const el = list[i], show = a[i][0]; if (el.hidden === show) el.hidden = !show; if (show) el.style.cssText = a[i][1]; } };
+    set(els.spans, c.spans); set(els.ticks, c.ticks); set(els.labs, c.labs);
+    els.bg.style.cssText = c.bg;
+    els.tbt.style.width = c.W + 'px'; els.tbt.classList.toggle('tight', c.tight);
+    return c;
   };
   // 节点按行分组，每行一个框（.tln，content-visibility:auto）：屏幕外的行浏览器整行跳过，不排版、不绘制、不做命中测试。
   // 全部展开时图有几十屏高，缩放的每一帧只需要处理屏幕附近那几行。框四周放宽 M（不超出整张图，免得把滚动区域撑大），选中节点的光晕不会被框裁掉
@@ -1346,9 +1367,9 @@ function treeDraw(L, o = {}) {
   const nodes = [...rows].map(([l, r]) => `<div class="tln" style="left:${r.bx}px;top:${r.by}px;width:${Math.min((Hz ? L.T : l.size) + 2 * M, W - r.bx)}px;height:${Math.min((Hz ? l.size : L.T) + 2 * M, H - r.by)}px">${r.a.join('')}</div>`).join('');
   // 树本身（线和节点）放在 .tz 里整体缩放，以刻度和行名的交点为原点，这样 (SIDE, TOP) 以外的固定部分不用动
   const z = o.s || 1, c = chrome(z);
-  const html = `<div class="tbt${Hz ? '' : ' v'}" style="width:${c.W}px;height:${TOP}px">${c.top}</div><div class="tbs${Hz ? '' : ' v'}">${c.side}</div>
+  const html = `<div class="tbt${Hz ? '' : ' v'}${c.tight ? ' tight' : ''}" style="width:${c.W}px;height:${TOP}px">${c.top}</div><div class="tbs${Hz ? '' : ' v'}">${c.side}</div>
     <div class="tz" style="width:${W}px;height:${H}px;transform-origin:${SIDE}px ${TOP}px${z === 1 ? '' : `;transform:scale(${z})`}"><svg class="tsvg" width="${W}" height="${H}" aria-hidden="true">${s}</svg><svg class="tsvg over" width="${W}" height="${H}" aria-hidden="true"></svg>${nodes}</div>`;
-  return {W, H, html, X, Y, P, SIDE, TOP, curve, anchor, chrome, box: [c.W, c.H]};      // box：缩放后整块画面的宽和高
+  return {W, H, html, X, Y, P, SIDE, TOP, curve, anchor, place, box: [c.W, c.H]};      // box：缩放后整块画面的宽和高
 }
 function miniTree(width, lane, grow) {
   const side = NARROW() ? 84 : 104, L = treeLayout({dir: 'h', mini: true, fit: Math.max(200, width - side), lane});
@@ -1492,14 +1513,12 @@ function viewMap(_, q, __, ok) {
   const lod = () => cv.classList.toggle('far', S < .5);
   const scaleTo = (s, a) => {
     S = s;
-    const c = D.chrome(S);
+    const c = D.place(cv, S);
     cv.style.cssText = `width:${c.W}px;height:${c.H}px`;
     lod();
-    const tbt = cv.querySelector('.tbt');
-    tbt.style.width = c.W + 'px'; tbt.innerHTML = c.top;
-    cv.querySelector('.tbs').innerHTML = c.side;
     cv.querySelector('.tz').style.transform = `scale(${S})`;
     sc.scrollTo(a.cx * S + D.SIDE - a.x, a.cy * S + D.TOP - a.y);
+    a.sl = sc.scrollLeft; a.st = sc.scrollTop;      // 实际滚到了哪（会被取整，到边了会被夹住）
     const zp = bar.querySelector('.zp'); if (zp) zp.textContent = Math.round(S * 100) + '%';
   };
   const zoomDone = () => {
@@ -1512,8 +1531,12 @@ function viewMap(_, q, __, ok) {
   };
   // 缩放是一小段动画：每一帧朝目标倍数走一部分（按对数走，放大和缩小一样快），所以滚轮的一格、按钮的一级不是一下跳过去；
   // 捏合是手指直接拖着画面，要跟手：时间常数只有一帧左右（16毫秒），只抹掉事件之间的抖动
+  // 动画还没走完（或刚走完）时读者自己滚动了：滚动位置和上次设的对不上。这时以读者滚到的位置为准重新量落点，不把画面拉回去
+  const panned = () => za.sl != null && (Math.abs(sc.scrollLeft - za.sl) > 1 || Math.abs(sc.scrollTop - za.st) > 1);
+  const reanchor = () => { za.cx = (sc.scrollLeft + za.x - D.SIDE) / S; za.cy = (sc.scrollTop + za.y - D.TOP) / S; za.sl = null; };
   const zstep = now => {
     if (!za || !D || !document.body.contains(cv)) { za = null; return; }
+    if (panned()) reanchor();
     const dt = za.t ? Math.min(50, now - za.t) : 16, r = za.to / S;
     za.t = now;
     const near = Math.abs(Math.log(r)) < .003;
@@ -1525,7 +1548,8 @@ function viewMap(_, q, __, ok) {
   const zoomTo = (to, x = (sc.clientWidth + D.SIDE) / 2, y = (sc.clientHeight + D.TOP) / 2, tau = 90, fit = false) => {
     if (!D) return;
     clearTimeout(zt);
-    if (!za || za.x !== x || za.y !== y) za = {x, y, cx: (sc.scrollLeft + x - D.SIDE) / S, cy: (sc.scrollTop + y - D.TOP) / S, on: za && za.on};      // 落点换了才重新量它下面是什么
+    if (!za || za.x !== x || za.y !== y) za = {x, y, on: za && za.on};      // 落点换了才重新量它下面是什么
+    if (za.cx == null || panned()) reanchor();
     za.to = Math.min(ZMAX, Math.max(zmin, to)); za.tau = tau; za.fit = fit;
     if (!za.on) { za.on = true; za.t = 0; requestAnimationFrame(zstep); }
   };
