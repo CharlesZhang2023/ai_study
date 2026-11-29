@@ -429,8 +429,6 @@ section.sec{margin-top:52px}
 .tcanvas .e.hl.far{opacity:.36;stroke-width:.8}
 .efar{fill:var(--c);stroke:var(--paper);stroke-width:1}
 .tcanvas.far .nd::before{box-shadow:none}
-.tcanvas.tiny .nd:not(.t1):not(.sel):not(.hl){background:var(--c-soft)}
-.tcanvas.tiny .nd:not(.t1):not(.sel):not(.hl) span{visibility:hidden}
 .tcanvas .nd{text-decoration:none}
 .tcanvas .nd.done{text-decoration:line-through}
 /* 嵌入页面里的树（分支页、首页） */

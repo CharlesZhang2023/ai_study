@@ -1482,8 +1482,8 @@ function viewMap(_, q, __, ok) {
   };
   // 换一个缩放倍数：只改 .tz 的 transform，重画固定的刻度和行名，不重新排版。a 是落点：视口里的 (x, y) 和它下面内容的坐标 (cx, cy)，
   // 缩放前后这一点留在原地。滚动位置每次都从落点算，不读回上一帧的（读回来的是取整过的，连续缩放会一点点漂）
-  // 缩得很小时少画两样已经看不出来的东西，它们是缩放时每一帧重画里最贵的：一半以下不画节点圆点的光晕，三成以下不画非主干节点的名字（只剩圆点）
-  const lod = () => { cv.classList.toggle('far', S < .5); cv.classList.toggle('tiny', S < .3); };
+  // 缩到一半以下不画节点圆点的光晕：那个大小下已经看不出来，却是缩放时每一帧重画里最贵的一项
+  const lod = () => cv.classList.toggle('far', S < .5);
   const scaleTo = (s, a) => {
     S = s;
     const c = D.chrome(S);
